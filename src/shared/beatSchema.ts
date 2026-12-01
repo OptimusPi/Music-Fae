@@ -17,11 +17,11 @@ export const INSTRUMENT_ROLES: InstrumentRole[] = [...DRUM_ROLES, ...SINGER_ROLE
 export const INSTRUMENT_ROLE_LABELS: Record<InstrumentRole, string> = {
   kick: 'Kick',
   snare: 'Snare',
-  hat: 'Shaker',
-  perc: 'Kalimba',
+  hat: 'Hi-Hat',
+  perc: 'Perc',
   bass: 'Bass',
-  melody: 'Melody',
-  harmony: 'Choir',
+  melody: 'Lead',
+  harmony: 'Pad',
 };
 
 export interface VariantOption {
@@ -31,50 +31,50 @@ export interface VariantOption {
 
 export const ROLE_VARIANTS: Record<InstrumentRole, VariantOption[]> = {
   kick: [
-    { id: 'warm-sub', label: 'Warm Kick' },
-    { id: '808-bloom', label: 'Deep Boom' },
-    { id: 'hearth-thump', label: 'Soft Thump' },
+    { id: 'warm-sub', label: 'Sub' },
+    { id: '808-bloom', label: '808' },
+    { id: 'hearth-thump', label: 'Punch' },
   ],
   snare: [
-    { id: 'wood-rim', label: 'Wood Rim' },
-    { id: 'brush-snap', label: 'Soft Brush' },
-    { id: 'tape-crack', label: 'Crisp Snap' },
+    { id: 'wood-rim', label: 'Rim' },
+    { id: 'brush-snap', label: 'Brush' },
+    { id: 'tape-crack', label: 'Tape' },
   ],
   hat: [
-    { id: 'crystal-tick', label: 'Light Tick' },
-    { id: 'moss-shaker', label: 'Leaf Shaker' },
-    { id: 'open-shimmer', label: 'Open Hat' },
+    { id: 'crystal-tick', label: 'Closed' },
+    { id: 'moss-shaker', label: 'Shaker' },
+    { id: 'open-shimmer', label: 'Open' },
   ],
   perc: [
-    { id: 'kalimba-wood', label: 'Thumb Piano' },
-    { id: 'ember-tom', label: 'Warm Tom' },
-    { id: 'chime-conga', label: 'Wood Conga' },
+    { id: 'kalimba-wood', label: 'Kalimba' },
+    { id: 'ember-tom', label: 'Tom' },
+    { id: 'chime-conga', label: 'Conga' },
   ],
   bass: [
-    { id: 'zimmer-cello', label: 'Warm Cello' },
-    { id: 'analog-sub', label: 'Round Bass' },
-    { id: 'moss-drone', label: 'Deep Hum' },
+    { id: 'zimmer-cello', label: 'Cello' },
+    { id: 'analog-sub', label: 'Sub Bass' },
+    { id: 'moss-drone', label: 'Drone' },
   ],
   melody: [
-    { id: 'fae-bell', label: 'Music Box' },
-    { id: 'glass-flute', label: 'Soft Flute' },
-    { id: 'tycho-rhodes', label: 'Warm Keys' },
+    { id: 'fae-bell', label: 'Bell' },
+    { id: 'glass-flute', label: 'Flute' },
+    { id: 'tycho-rhodes', label: 'Rhodes' },
   ],
   harmony: [
-    { id: 'choir-pad', label: 'Soft Choir' },
-    { id: 'quartz-arp', label: 'Pluck Pluck' },
-    { id: 'warm-brass', label: 'Warm Horns' },
+    { id: 'choir-pad', label: 'Choir' },
+    { id: 'quartz-arp', label: 'Pluck' },
+    { id: 'warm-brass', label: 'Brass' },
   ],
 };
 
 export type MusicalScaleId = 'D-lydian' | 'A-minor' | 'F-major' | 'E-dorian' | 'C-pentatonic';
 
 export const MUSICAL_SCALE_LABELS: Record<MusicalScaleId, string> = {
-  'C-pentatonic': 'Easy 5-Note',
-  'D-lydian': 'Dreamy',
-  'F-major': 'Sunny Major',
-  'A-minor': 'Cozy Minor',
-  'E-dorian': 'Night Walk',
+  'C-pentatonic': 'C Pentatonic',
+  'D-lydian': 'D Lydian',
+  'F-major': 'F Major',
+  'A-minor': 'A Minor',
+  'E-dorian': 'E Dorian',
 };
 
 // Semitone offsets from root MIDI pitch
@@ -229,7 +229,7 @@ export const DEFAULT_BEAT_DOCUMENT: BeatDocument = {
     },
     {
       id: 'marcher-hat',
-      label: 'Shaker',
+      label: 'Hi-Hat',
       role: 'hat',
       variant: 'crystal-tick',
       muted: false,
@@ -240,7 +240,7 @@ export const DEFAULT_BEAT_DOCUMENT: BeatDocument = {
     },
     {
       id: 'marcher-perc',
-      label: 'Kalimba',
+      label: 'Perc',
       role: 'perc',
       variant: 'kalimba-wood',
       muted: false,

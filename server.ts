@@ -1,3 +1,5 @@
+import 'dotenv/config';
+import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -11,6 +13,7 @@ import {
   buildCharactersFromBeatDocument,
   exportBeatDocumentFromCharacters,
 } from './src/shared/beatSchema.ts';
+import { parseGroundedDrumResponse } from './src/shared/drumKit.ts';
 import {
   CharacterState,
   ClientToServerMessage,
@@ -22,6 +25,65 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const ROOM_ID = 'main-cube';
 const MAX_ABANDONED = 48;
+
+const GROOVE_SYSTEM_INSTRUCTION = `You are an expert percussionist, musicologist, and TR-style 16-step drum programmer.
+Use Google Search to look up the authentic tempo (BPM), rhythmic feel, drum kit timbre, and 16-step bar transcription (1 bar of 4/4 in 16 sixteenth-note steps, indices 0..15 where 0=1, 4=2, 8=3, 12=4) for the user's requested song, breakbeat, regional rhythm, drummer, or genre.
+
+Respond ONLY with a single JSON object (no extra prose outside JSON) matching this exact structure:
+{
+  "title": "Concise authentic name (max 32 chars)",
+  "bpm": 120,
+  "scale": "E-dorian",
+  "summary": "One concise factual sentence citing the authentic tempo, rhythmic feel, and origin.",
+  "drums": {
+    "kick": { "variant": "warm-sub", "steps": [1,0,0,0, 0,0,0,0, 0.9,0,0,0, 0,0,0,0] },
+    "snare": { "variant": "tape-crack", "steps": [0,0,0,0, 0.95,0,0,0.35, 0,0,0,0, 0.95,0,0,0] },
+    "hat": { "variant": "crystal-tick", "steps": [0.8,0.35,0.85,0.35, 0.8,0.35,0.85,0.35, 0.8,0.35,0.85,0.35, 0.8,0.35,0.9,0.4] },
+    "perc": { "variant": "chime-conga", "steps": [0,0,0,0.6, 0,0,0.65,0, 0,0,0,0.6, 0,0.55,0,0] }
+  }
+}
+
+Allowed values:
+- "bpm": integer 60..180 (choose the real historical/genre tempo; fold half-time if >180).
+- "scale": one of "D-lydian", "A-minor", "F-major", "E-dorian", "C-pentatonic".
+- "kick.variant": "warm-sub" | "808-bloom" | "hearth-thump"
+- "snare.variant": "wood-rim" | "brush-snap" | "tape-crack"
+- "hat.variant": "crystal-tick" | "moss-shaker" | "open-shimmer"
+- "perc.variant": "kalimba-wood" | "ember-tom" | "chime-conga"
+- Each "steps" array MUST have exactly 16 numbers between 0 and 1 (0 = rest, 0.3..0.45 = ghost note, 0.7..1.0 = full/accent hit).`;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function formatGeminiError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/PERMISSION_DENIED|403|API_KEY_INVALID|API key not valid/i.test(raw)) {
+    return {
+      status: 403,
+      message: 'Gemini API key is invalid or lacks permission. Check Settings > Secrets.',
+    };
+  }
+  if (/RESOURCE_EXHAUSTED|429|quota/i.test(raw)) {
+    return {
+      status: 429,
+      message: 'Gemini API quota reached. Try again shortly or upgrade in Settings > Secrets.',
+    };
+  }
+  return {
+    status: 502,
+    message: raw.slice(0, 200) || 'Failed to research rhythm pattern via Google Search grounding.',
+  };
+}
 
 interface ClientMeta {
   clientId: string;
@@ -123,7 +185,7 @@ async function startServer(): Promise<void> {
   seedInitialMarchers();
 
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -137,6 +199,50 @@ async function startServer(): Promise<void> {
 
   app.get('/api/beat', (_req, res) => {
     res.json(exportBeatDocumentFromCharacters(characters.values(), roomBpm, roomScale, roomTitle));
+  });
+
+  app.post('/api/groove-search', async (req, res) => {
+    const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const accompanimentMuted = Boolean(req.body?.accompanimentMuted);
+
+    if (!rawQuery) {
+      res.status(400).json({ error: 'Enter a drum pattern, genre, song, or artist to research.' });
+      return;
+    }
+    if (rawQuery.length > 160) {
+      res.status(400).json({ error: 'Search query must be 160 characters or fewer.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Attach an API key in Settings > Secrets to use Google Search grounding.',
+      });
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Research and transcribe an authentic 1-bar 16-step 4/4 drum machine pattern for: "${rawQuery}"`,
+        config: {
+          systemInstruction: GROOVE_SYSTEM_INSTRUCTION,
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const text = response.text ?? '';
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks as
+        | Array<{ web?: { uri?: string; title?: string } }>
+        | undefined;
+
+      const parsed = parseGroundedDrumResponse(text, rawChunks, accompanimentMuted);
+      res.json(parsed);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
   });
 
   const server = http.createServer(app);
@@ -303,7 +409,6 @@ async function startServer(): Promise<void> {
     ws.on('close', () => {
       const leaving = clients.get(ws);
       clients.delete(ws);
-      // Any user who disconnects abandons their character to dance forever in the eternal circle!
       if (leaving?.activeCharId) {
         const ch = characters.get(leaving.activeCharId);
         if (ch && ch.mode !== 'toasted') {

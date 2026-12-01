@@ -33,11 +33,19 @@ import {
   getDefaultSeedForRole,
   getDefaultStepsForRole,
   getDefaultVariantForRole,
+  isDrumRole,
   isSingerRole,
   isValidVariantForRole,
   normalizeNotes16,
   normalizeSteps16,
 } from '../shared/beatSchema';
+import {
+  GroundedGrooveResult,
+  GroundingSourceLink,
+  isAllSingersMuted,
+  nextDrumStepVelocity,
+  stepPolarRingKinematics,
+} from '../shared/drumKit';
 import {
   CharacterState,
   KolmogorovBrain,
@@ -93,6 +101,13 @@ export interface HudSnapshot {
   recordTarget: RecordStepTarget | null;
   midiHub: MidiHubSnapshot;
   recorder: StudioRecorderState;
+  accompanimentMuted: boolean;
+  grooveSearch: {
+    isSearching: boolean;
+    summary: string | null;
+    sources: GroundingSourceLink[];
+    error: string | null;
+  };
 }
 
 interface SparkParticle {
@@ -162,6 +177,17 @@ export class PlaygroundScene {
   private midiHub: WebMidiHub;
   private midiHubSnapshot: MidiHubSnapshot;
   private studioRecorder = new StudioVideoRecorder();
+  private grooveSearchState: {
+    isSearching: boolean;
+    summary: string | null;
+    sources: GroundingSourceLink[];
+    error: string | null;
+  } = {
+    isSearching: false,
+    summary: null,
+    sources: [],
+    error: null,
+  };
 
   // 8-bar group choreography & direction reversal tracking
   private lastPhraseIndex = 0;
@@ -174,12 +200,12 @@ export class PlaygroundScene {
   private lastPointerX = 0;
   private lastPointerY = 0;
   private camYaw = 0.42;
-  private camPitch = 0.42;
-  private camDistance = 17.8;
+  private camPitch = 0.45;
+  private camDistance = 19.2;
   private targetCamYaw = 0.42;
-  private targetCamPitch = 0.42;
-  private targetCamDistance = 17.8;
-  private camLookTarget = new THREE.Vector3(0, 1.8, 0);
+  private targetCamPitch = 0.45;
+  private targetCamDistance = 19.2;
+  private camLookTarget = new THREE.Vector3(0, 0.9, 0);
 
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -256,12 +282,13 @@ export class PlaygroundScene {
       this.midiHub.sendEnsembleRoleEvent(role, midi, vel, durMs);
     });
 
-    // Sympathetic crystal & Drei Star pulse whenever a specific marcher plays its instrument
+    // Sympathetic crystal, physical strike recoil & Drei Star pulse whenever a marcher plays its instrument
     soundEngine.setCharacterSingCallback((characterId, hue, role, velocity) => {
       const rig = this.rigs.get(characterId);
       if (rig) {
         const strength = characterId === this.stagedId ? 0.52 * velocity : 0.65 * velocity;
         rig.triggerVfxPulse(hue, strength);
+        rig.triggerInstrumentHit(velocity);
       }
       if (isSingerRole(role)) {
         this.dreiStars.pulseStar(role, 0.72 + velocity * 0.65);
@@ -1054,14 +1081,127 @@ export class PlaygroundScene {
     this.updateMarcherInstrument(target.id, { steps: nextSteps, notes: nextNotes });
   }
 
-  public clearAllSteps(): void {
+  public setDrumStep(id: string, stepIdx: number, forceVelocity?: number, ghostModifier = false): void {
+    const target = this.characters.get(id);
+    if (!target || stepIdx < 0 || stepIdx >= 16) return;
+    if (!soundEngine.isInitialized()) {
+      void soundEngine.ensureReady();
+    }
+
+    const nextSteps = [...target.steps];
+    const currentVel = nextSteps[stepIdx] ?? 0;
+    const nextVel =
+      forceVelocity !== undefined
+        ? forceVelocity
+        : nextDrumStepVelocity(currentVel, stepIdx, ghostModifier);
+
+    if (Math.abs(nextVel - currentVel) < 0.01) return;
+    nextSteps[stepIdx] = nextVel;
+
+    const hue = target.brain.accentHue;
+    const rig = this.rigs.get(target.id);
+    rig?.triggerVfxPulse(hue, nextVel > 0.05 ? 0.7 : 0.22);
+    if (nextVel > 0.05) {
+      rig?.triggerInstrumentHit(nextVel);
+    }
+    this.updateMarcherInstrument(target.id, { steps: nextSteps });
+  }
+
+  public clearDrumSteps(): void {
     const empty = new Array<number>(16).fill(0);
     for (const ch of this.characters.values()) {
-      ch.steps = [...empty];
-      this.broadcastCharacterUpdate(ch, false, false);
+      if (isDrumRole(ch.role)) {
+        ch.steps = [...empty];
+        this.broadcastCharacterUpdate(ch, false, false);
+      }
     }
     this.syncEnsembleToAudio();
     this.pushHud(true);
+  }
+
+  public clearAllSteps(): void {
+    this.clearDrumSteps();
+  }
+
+  public toggleAccompanimentMuted(): void {
+    const currentlyMuted = isAllSingersMuted(Array.from(this.characters.values()));
+    const nextMuted = !currentlyMuted;
+    for (const ch of this.characters.values()) {
+      if (isSingerRole(ch.role)) {
+        ch.muted = nextMuted;
+        this.broadcastCharacterUpdate(ch, false, false);
+      }
+    }
+    this.syncEnsembleToAudio();
+    this.pushHud(true);
+  }
+
+  public dismissGrooveNotice(): void {
+    this.grooveSearchState = {
+      isSearching: false,
+      summary: null,
+      sources: [],
+      error: null,
+    };
+    this.pushHud(true);
+  }
+
+  public async searchGroundedGroove(query: string): Promise<void> {
+    const trimmed = query.trim();
+    if (!trimmed || this.grooveSearchState.isSearching) return;
+
+    if (!soundEngine.isInitialized()) {
+      void soundEngine.ensureReady();
+    }
+
+    const accompanimentMuted = isAllSingersMuted(Array.from(this.characters.values()));
+    this.grooveSearchState = {
+      isSearching: true,
+      summary: null,
+      sources: [],
+      error: null,
+    };
+    this.pushHud(true);
+
+    try {
+      const res = await fetch('/api/groove-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: trimmed, accompanimentMuted }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as Partial<GroundedGrooveResult> & {
+        error?: string;
+      };
+
+      if (!res.ok || !payload.beat) {
+        this.grooveSearchState = {
+          isSearching: false,
+          summary: null,
+          sources: [],
+          error: payload.error || `Groove search failed (${res.status}).`,
+        };
+        this.pushHud(true);
+        return;
+      }
+
+      this.loadBeatDocument(payload.beat);
+      this.grooveSearchState = {
+        isSearching: false,
+        summary: payload.summary ?? `${payload.beat.title} (${payload.beat.bpm} BPM)`,
+        sources: Array.isArray(payload.sources) ? payload.sources : [],
+        error: null,
+      };
+      this.pushHud(true);
+    } catch (err) {
+      this.grooveSearchState = {
+        isSearching: false,
+        summary: null,
+        sources: [],
+        error: err instanceof Error ? err.message : 'Network error during Google Search grounding.',
+      };
+      this.pushHud(true);
+    }
   }
 
   public setMidiLayout(layout: Midi47LayoutId): void {
@@ -1081,6 +1221,8 @@ export class PlaygroundScene {
       const prev = this.characters.get(prevId);
       if (prev) {
         prev.mode = 'abandoned';
+        // Align orbitAngle to current hearthside azimuth so character walks radially outward without crossing the fire
+        prev.orbitAngle = Math.atan2(prev.z, prev.x);
         prev.moving = true;
       }
     }
@@ -1098,12 +1240,12 @@ export class PlaygroundScene {
         rig.triggerVfxPulse(ch.brain.accentHue, 1.05);
         this.spawnSparkBurst(ch.x, ch.y + 2.4, ch.z, ch.brain.accentHue, 10);
       }
-      this.targetCamDistance = 8.4;
-      this.targetCamPitch = 0.12;
+      this.targetCamDistance = 11.4;
+      this.targetCamPitch = 0.16;
       void soundEngine.playAbandonChime();
     } else {
-      this.targetCamDistance = 17.8;
-      this.targetCamPitch = 0.42;
+      this.targetCamDistance = 19.2;
+      this.targetCamPitch = 0.45;
     }
 
     this.pushHud(true);
@@ -1366,27 +1508,24 @@ export class PlaygroundScene {
       return;
     }
 
-    // Scale ring marching velocity proportionally to BPM so spatial stride matches STEP/step footwork!
-    const bpmScale = clock.bpm / 102;
-    const stepSurge = clock.halfBeatIndex % 2 === 0 ? 1.12 : 0.88;
-    const musicBoost = bpmScale * stepSurge * (1 + audio.beatPulse * 0.22);
-    const dAngle = ch.orbitSpeed * ch.orbitDir * musicBoost * dt;
-    ch.orbitAngle += dAngle;
+    const next = stepPolarRingKinematics({
+      x: ch.x,
+      z: ch.z,
+      yaw: ch.yaw,
+      orbitAngle: ch.orbitAngle,
+      orbitRadius: ch.orbitRadius,
+      orbitSpeed: ch.orbitSpeed,
+      orbitDir: ch.orbitDir,
+      bpm: clock.bpm,
+      beatPulse: audio.beatPulse,
+      dt,
+    });
 
-    const targetX = Math.cos(ch.orbitAngle) * ch.orbitRadius;
-    const targetZ = Math.sin(ch.orbitAngle) * ch.orbitRadius;
-
-    ch.x = THREE.MathUtils.damp(ch.x, targetX, 3.2, dt);
-    ch.z = THREE.MathUtils.damp(ch.z, targetZ, 3.2, dt);
-    ch.y = THREE.MathUtils.damp(ch.y, 0, 4.0, dt);
-
-    const tangentX = -Math.sin(ch.orbitAngle) * ch.orbitDir;
-    const tangentZ = Math.cos(ch.orbitAngle) * ch.orbitDir;
-    const targetYaw = Math.atan2(tangentX, tangentZ);
-    let diff = targetYaw - ch.yaw;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    ch.yaw += diff * Math.min(1, dt * 7);
+    ch.x = next.x;
+    ch.z = next.z;
+    ch.y = THREE.MathUtils.damp(ch.y, 0, 5.0, dt);
+    ch.yaw = next.yaw;
+    ch.orbitAngle = next.orbitAngle;
     ch.moving = true;
   }
 
@@ -1397,9 +1536,9 @@ export class PlaygroundScene {
 
     const staged = this.getStaged();
     if (staged) {
-      this._desiredLook.set(staged.x, 2.55, staged.z);
+      this._desiredLook.set(staged.x, 1.75, staged.z);
     } else {
-      this._desiredLook.set(0, 1.85, 0);
+      this._desiredLook.set(0, 0.9, 0);
     }
 
     this.camLookTarget.lerp(this._desiredLook, 1 - Math.exp(-7.0 * dt));
@@ -1408,7 +1547,7 @@ export class PlaygroundScene {
     const vertDist = Math.sin(this.camPitch) * this.camDistance;
     this._desiredCamPos.set(
       this.camLookTarget.x + Math.sin(this.camYaw) * horizDist,
-      this.camLookTarget.y + vertDist + (staged ? 0.55 : 1.1),
+      this.camLookTarget.y + vertDist + (staged ? 0.65 : 1.15),
       this.camLookTarget.z + Math.cos(this.camYaw) * horizDist
     );
 
@@ -1488,6 +1627,11 @@ export class PlaygroundScene {
       recordTarget: this.recordTarget,
       midiHub: this.midiHubSnapshot,
       recorder: this.studioRecorder.getState(),
+      accompanimentMuted: isAllSingersMuted(marchers),
+      grooveSearch: {
+        ...this.grooveSearchState,
+        sources: [...this.grooveSearchState.sources],
+      },
     });
   }
 

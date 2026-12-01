@@ -364,43 +364,43 @@ export function decodeKolmogorov(rawSeed: string): KolmogorovBrain {
   };
 }
 
-const COZY_ADJECTIVES = [
-  'sunny',
-  'mossy',
-  'sleepy',
-  'cozy',
-  'misty',
-  'berry',
-  'starry',
-  'honey',
-  'clover',
-  'gentle',
-  'peachy',
-  'breezy',
+const SEED_MODIFIERS = [
+  'amber',
+  'cobalt',
+  'quartz',
+  'obsidian',
+  'prism',
+  'oxide',
+  'lunar',
+  'vector',
+  'chrome',
+  'velvet',
+  'analog',
+  'kinetic',
 ];
 
-const COZY_NOUNS = [
-  'frog',
-  'pebble',
-  'lantern',
-  'acorn',
-  'chime',
-  'brook',
-  'cloud',
-  'moth',
-  'fern',
-  'sprout',
-  'bell',
-  'ember',
+const SEED_FORMS = [
+  'lattice',
+  'helix',
+  'pulse',
+  'tetra',
+  'vertex',
+  'chord',
+  'orbit',
+  'facet',
+  'cadence',
+  'monolith',
+  'signal',
+  'resonator',
 ];
 
 export function generateRandomKolmogorovBrain(): KolmogorovBrain {
-  const adj = COZY_ADJECTIVES[Math.floor(Math.random() * COZY_ADJECTIVES.length)];
-  const noun = COZY_NOUNS[Math.floor(Math.random() * COZY_NOUNS.length)];
-  return decodeKolmogorov(`${adj}-${noun}`);
+  const mod = SEED_MODIFIERS[Math.floor(Math.random() * SEED_MODIFIERS.length)];
+  const form = SEED_FORMS[Math.floor(Math.random() * SEED_FORMS.length)];
+  return decodeKolmogorov(`${mod}-${form}`);
 }
 
-const CUTE_NAMES = ['Kubo', 'Mino', 'Piko', 'Luma', 'Sora', 'Noko', 'Brix', 'Pip', 'Toko', 'Momo'];
+const CUTE_NAMES = ['Kubo', 'Vex', 'Luma', 'Sora', 'Noko', 'Brix', 'Kairo', 'Toko', 'Zeno', 'Mira'];
 
 export function createSpawnCharacter(
   ownerId: string,

@@ -16,7 +16,7 @@ const INITIAL_HUD: HudSnapshot = {
   stagedId: null,
   stagedLabel: null,
   stagedCharacter: null,
-  stagedBrain: decodeKolmogorov('sunny-moss'),
+  stagedBrain: decodeKolmogorov('amber-lattice'),
   marchers: [],
   beatTitle: DEFAULT_BEAT_DOCUMENT.title,
   beatScale: DEFAULT_BEAT_DOCUMENT.scale,
@@ -57,6 +57,13 @@ const INITIAL_HUD: HudSnapshot = {
     lastSavedFilename: null,
     error: null,
   },
+  accompanimentMuted: false,
+  grooveSearch: {
+    isSearching: false,
+    summary: null,
+    sources: [],
+    error: null,
+  },
 };
 
 export default function App() {
@@ -92,6 +99,7 @@ export default function App() {
     <main className="relative w-full h-full overflow-hidden bg-[#111a28]">
       <div
         ref={canvasMountRef}
+        data-testid="playground-canvas-mount"
         className="fixed inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
@@ -107,32 +115,24 @@ export default function App() {
       <ControlDock
         hud={hud}
         onSetBpm={(bpm) => sceneRef.current?.setBpm(bpm)}
-        onSetScale={(scale) => sceneRef.current?.setBeatScale(scale)}
-        onSpawnMarcher={(role, variant) => sceneRef.current?.spawnMarcher(role, variant)}
         onStageMarcher={(id) => sceneRef.current?.stageCharacter(id)}
-        onRemoveMarcher={(id) => sceneRef.current?.removeMarcherById(id)}
         onUpdateMarcherInstrument={(id, patch) =>
           sceneRef.current?.updateMarcherInstrument(id, patch)
         }
-        onSetMarcherStep={(id, idx, active) =>
-          sceneRef.current?.setMarcherStep(id, idx, active)
+        onSetDrumStep={(id, idx, forceVel, ghostMod) =>
+          sceneRef.current?.setDrumStep(id, idx, forceVel, ghostMod)
         }
-        onNudgeMarcherNote={(id, idx, delta) =>
-          sceneRef.current?.nudgeMarcherStepNote(id, idx, delta)
+        onClearDrums={() => sceneRef.current?.clearDrumSteps()}
+        onToggleAccompaniment={() => sceneRef.current?.toggleAccompanimentMuted()}
+        onSearchGroove={(query) =>
+          sceneRef.current ? sceneRef.current.searchGroundedGroove(query) : Promise.resolve()
         }
-        onClearAllSteps={() => sceneRef.current?.clearAllSteps()}
-        onSetRecordTarget={(target) => sceneRef.current?.setRecordTarget(target)}
+        onDismissGrooveNotice={() => sceneRef.current?.dismissGrooveNotice()}
         onUpdateBrain={(brain, replayBoot) =>
           sceneRef.current?.updateStagedBrain(brain, replayBoot)
         }
-        onMidiLayoutChange={(layout) => sceneRef.current?.setMidiLayout(layout)}
-        onTriggerKey47={(code, midi) => sceneRef.current?.triggerKey47FromPointer(code, midi)}
-        onLoadBeatDocument={(doc) => sceneRef.current?.loadBeatDocument(doc)}
         onCreateShareUrl={() =>
           sceneRef.current ? sceneRef.current.createShareCartridgeUrl() : Promise.resolve(null)
-        }
-        onToggleVideoRecording={() =>
-          sceneRef.current ? sceneRef.current.toggleVideoRecording() : Promise.resolve()
         }
         onExportMidi={() => sceneRef.current?.exportMidiFile() ?? ''}
       />
